@@ -1,0 +1,127 @@
+"""Known answers and a randomized model check of Pool invariants."""
+from pool import Pool, NEW, FULL, KEEP, CLOSE
+
+S: int = 1000000000
+checks: int = 0
+
+
+def expect(cond: bool, what: str) -> None:
+    global checks
+    checks += 1
+    if not cond:
+        raise RuntimeError("FAILED: " + what)
+
+
+# Known answers.
+p = Pool(2, -1, 10 * S, 60 * S)
+a: int = p.checkout(0)
+expect(a == NEW, "empty pool asks to create")
+ida: int = p.register(0)
+expect(ida == 1 and p.in_use_count() == 1, "register hands out id 1")
+expect(p.checkout(0) == NEW, "second slot")
+idb: int = p.register(0)
+expect(p.checkout(0) == FULL, "pool full at max_size")
+expect(p.checkin(ida, S, True) == KEEP and p.idle_count() == 1, "checkin keeps it idle")
+expect(p.checkout(2 * S) == ida, "idle resource is reused")
+expect(p.checkin(ida, 3 * S, True) == KEEP, "back idle at 3s")
+expect(p.checkout(13 * S) == NEW, "idle timeout (10s) retires it, size allows a new one")
+expect(p.drain_closed() == [ida], "retired id reported")
+p.creation_failed()
+expect(p.size() == 1, "failed creation frees the slot")
+
+# Lifetime applies even to busy resources at checkin.
+q = Pool(1, -1, 0, 5 * S)
+q.checkout(0)
+r1: int = q.register(0)
+expect(q.checkin(r1, 6 * S, True) == CLOSE and q.size() == 0, "lifetime exceeded: close at checkin")
+q.checkout(7 * S)
+r2: int = q.register(7 * S)
+expect(q.checkin(r2, 8 * S, False) == CLOSE, "unhealthy: close")
+
+# max_idle bounds the idle list; max_idle 0 keeps nothing.
+m = Pool(0, 1)
+m.checkout(0)
+m1: int = m.register(0)
+m.checkout(0)
+m2: int = m.register(0)
+expect(m.checkin(m1, 1, True) == KEEP and m.checkin(m2, 1, True) == CLOSE, "only max_idle stay idle")
+z = Pool(0, 0)
+z.checkout(0)
+z1: int = z.register(0)
+expect(z.checkin(z1, 1, True) == CLOSE, "max_idle 0 keeps nothing")
+
+# FIFO vs LIFO reuse order.
+for fifo in [False, True]:
+    f = Pool(0, -1, 0, 0, fifo)
+    ids: list[int] = []
+    for i in range(3):
+        f.checkout(0)
+        ids.append(f.register(0))
+    for i in range(3):
+        f.checkin(ids[i], i, True)
+    first: int = f.checkout(10)
+    if fifo:
+        expect(first == ids[0], "fifo reuses the longest idle")
+    else:
+        expect(first == ids[2], "lifo reuses the most recent")
+
+# reap
+g = Pool(0, -1, 10 * S, 0)
+g.checkout(0)
+g1: int = g.register(0)
+g.checkin(g1, 0, True)
+expect(g.reap(5 * S) == [] and g.reap(10 * S) == [g1] and g.size() == 0, "reap retires idle past timeout")
+
+# Randomized model: invariants must hold at every step.
+state: int = 12345
+
+
+def rnd(n: int) -> int:
+    global state
+    state = (state * 1103515245 + 12345) % 2147483648
+    return (state >> 8) % n
+
+
+for scenario in range(6):
+    mx: int = 1 + rnd(6)
+    mi: int = rnd(5) - 1
+    pl = Pool(mx, mi, rnd(5) * S, rnd(4) * 4 * S, scenario % 2 == 1)
+    now: int = 0
+    held: list[int] = []
+    alive: dict[int, bool] = {}
+    for step in range(5000):
+        now += rnd(3 * S)
+        op: int = rnd(10)
+        if op < 4:
+            c: int = pl.checkout(now)
+            if c == NEW:
+                if rnd(10) == 0:
+                    pl.creation_failed()
+                else:
+                    c = pl.register(now)
+                    alive[c] = True
+                    held.append(c)
+            elif c >= 1:
+                expect(c in alive and c not in held, "reused id is alive and not already held")
+                held.append(c)
+            else:
+                expect(mx > 0 and pl.size() >= mx, "FULL only when at max_size")
+        elif op < 8:
+            if len(held) > 0:
+                i: int = rnd(len(held))
+                h: int = held[i]
+                del held[i]
+                res: int = pl.checkin(h, now, rnd(8) != 0)
+                if res == CLOSE:
+                    del alive[h]
+        elif op == 8:
+            for rid in pl.reap(now):
+                del alive[rid]
+        for rid in pl.drain_closed():
+            del alive[rid]
+        expect(pl.size() <= mx, "size never exceeds max_size")
+        if mi >= 0:
+            expect(pl.idle_count() <= mi, "idle never exceeds max_idle")
+        expect(pl.in_use_count() == len(held), "in-use matches what the caller holds")
+        expect(pl.size() == len(alive) + pl.pending, "alive set matches pool size")
+print(str(checks) + " pool checks passed")

@@ -1,0 +1,8 @@
+"""Resource pool as a state machine: the pool decides, the caller owns the real resources.
+
+Resources (connections, buffers, sessions) are identified by ints the pool hands out. All times are
+integer nanoseconds from a caller-owned clock. Nothing blocks: when the pool is full `checkout`
+says so and the caller decides (fail, or retry later with tigr-retry).
+"""
+from ._pool import Pool, NEW, FULL, KEEP, CLOSE
+from ._clock import ManualClock

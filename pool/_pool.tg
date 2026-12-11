@@ -1,0 +1,156 @@
+"""Pool bookkeeping. Semantics follow the documented behavior of Go database/sql
+(SetMaxOpenConns, SetMaxIdleConns, SetConnMaxLifetime, SetConnMaxIdleTime) and deadpool
+(FIFO or LIFO reuse); implemented from those descriptions, no upstream code copied."""
+
+NEW: int = 0
+FULL: int = -1
+KEEP: int = 0
+CLOSE: int = 1
+
+
+class Pool:
+    """Tracks which resources exist, which are idle and which are checked out.
+
+    max_size: most resources alive at once, counting those being created (0 = unlimited).
+    max_idle: most idle resources kept (0 = none kept, negative = unlimited).
+    idle_timeout_ns / max_lifetime_ns: 0 = never expire.
+    fifo: reuse the longest idle resource first; default False reuses the most recently returned one,
+    which lets surplus resources idle out.
+    """
+
+    max_size: int
+    max_idle: int
+    idle_timeout_ns: int
+    max_lifetime_ns: int
+    fifo: bool
+    next_id: int
+    pending: int
+    idle: list[int]
+    created_ns: dict[int, int]
+    idle_since_ns: dict[int, int]
+    in_use: dict[int, bool]
+    to_close: list[int]
+
+    def __init__(self, max_size: int, max_idle: int = -1, idle_timeout_ns: int = 0, max_lifetime_ns: int = 0, fifo: bool = False) -> None:
+        self.max_size = max_size
+        self.max_idle = max_idle
+        self.idle_timeout_ns = idle_timeout_ns
+        self.max_lifetime_ns = max_lifetime_ns
+        self.fifo = fifo
+        self.next_id = 1
+        self.pending = 0
+        self.idle = []
+        self.created_ns = {}
+        self.idle_since_ns = {}
+        self.in_use = {}
+        self.to_close = []
+
+    def size(self) -> int:
+        """Resources alive or being created."""
+        return len(self.created_ns) + self.pending
+
+    def idle_count(self) -> int:
+        return len(self.idle)
+
+    def in_use_count(self) -> int:
+        return len(self.in_use)
+
+    def _expired(self, rid: int, now_ns: int) -> bool:
+        if self.max_lifetime_ns > 0 and now_ns - self.created_ns[rid] >= self.max_lifetime_ns:
+            return True
+        if self.idle_timeout_ns > 0 and rid in self.idle_since_ns and now_ns - self.idle_since_ns[rid] >= self.idle_timeout_ns:
+            return True
+        return False
+
+    def _drop(self, rid: int) -> None:
+        if rid in self.created_ns:
+            del self.created_ns[rid]
+        if rid in self.idle_since_ns:
+            del self.idle_since_ns[rid]
+        if rid in self.in_use:
+            del self.in_use[rid]
+        self.to_close.append(rid)
+
+    def checkout(self, now_ns: int) -> int:
+        """An idle resource id (>= 1), or NEW (0: create one, then call `register`), or FULL (-1).
+
+        Idle resources found expired are retired on the way; fetch them with `drain_closed`.
+        """
+        while len(self.idle) > 0:
+            rid: int = self.idle.pop()
+            if self._expired(rid, now_ns):
+                self._drop(rid)
+                continue
+            del self.idle_since_ns[rid]
+            self.in_use[rid] = True
+            return rid
+        if self.max_size > 0 and self.size() >= self.max_size:
+            return FULL
+        self.pending += 1
+        return NEW
+
+    def register(self, now_ns: int) -> int:
+        """The caller built the resource promised by `checkout`; returns its id (already checked out)."""
+        if self.pending < 1:
+            raise ValueError("register without a pending NEW")
+        self.pending -= 1
+        rid: int = self.next_id
+        self.next_id += 1
+        self.created_ns[rid] = now_ns
+        self.in_use[rid] = True
+        return rid
+
+    def creation_failed(self) -> None:
+        """Creating the resource promised by `checkout` failed: free its slot."""
+        if self.pending > 0:
+            self.pending -= 1
+
+    def checkin(self, rid: int, now_ns: int, healthy: bool = True) -> int:
+        """Return a resource. CLOSE means the caller must close it now; KEEP means it is idle."""
+        if rid not in self.in_use:
+            raise ValueError("resource is not checked out")
+        del self.in_use[rid]
+        if (not healthy) or self._expired(rid, now_ns) or self.max_idle == 0 or (self.max_idle > 0 and len(self.idle) >= self.max_idle):
+            if rid in self.created_ns:
+                del self.created_ns[rid]
+            return CLOSE
+        self.idle_since_ns[rid] = now_ns
+        if self.fifo:
+            self.idle.insert(0, rid)
+        else:
+            self.idle.append(rid)
+        return KEEP
+
+    def discard(self, rid: int) -> None:
+        """Forget a checked-out or idle resource (broken, closed elsewhere)."""
+        if rid in self.idle:
+            self.idle.remove(rid)
+        if rid in self.created_ns:
+            del self.created_ns[rid]
+        if rid in self.idle_since_ns:
+            del self.idle_since_ns[rid]
+        if rid in self.in_use:
+            del self.in_use[rid]
+
+    def reap(self, now_ns: int) -> list[int]:
+        """Retire idle resources past their idle timeout or lifetime; returns their ids to close."""
+        keep: list[int] = []
+        dead: list[int] = []
+        for rid in self.idle:
+            if self._expired(rid, now_ns):
+                dead.append(rid)
+            else:
+                keep.append(rid)
+        self.idle = keep
+        for rid in dead:
+            if rid in self.created_ns:
+                del self.created_ns[rid]
+            if rid in self.idle_since_ns:
+                del self.idle_since_ns[rid]
+        return dead
+
+    def drain_closed(self) -> list[int]:
+        """Ids retired by `checkout` since the last call; the caller must close them."""
+        t: list[int] = self.to_close
+        self.to_close = []
+        return t
