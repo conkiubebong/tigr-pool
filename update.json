@@ -1,10 +1,19 @@
 {
   "name": "tigr-pool",
   "description": "Resource and connection pool state machine with idle timeout, max lifetime and size limits; time-injected, caller owns the resources.",
-  "latest": "",
-  "versions": {},
+  "latest": "v0.1.0",
+  "versions": {
+    "v0.1.0": {
+      "url": "https://github.com/conkiubebong/tigr-pool/releases/download/v0.1.0/tigr-pool-v0.1.0.zip",
+      "sha256": "eda7ed04d86baeb562ab046bd7a212c9ad66b726ba0f01812b7e9a9f0e857468",
+      "date": "2026-12-12",
+      "dependencies": {}
+    }
+  },
   "imports": [
     "pool"
   ],
-  "verified_targets": []
+  "verified_targets": [
+    "windows-x64"
+  ]
 }
