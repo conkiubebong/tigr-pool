@@ -1,6 +1,10 @@
 {
   "name": "tigr_pool",
   "description": "Resource and connection pool state machine with idle timeout, max lifetime and size limits; time-injected, caller owns the resources.",
+  "summary": "Resource and connection pool state machine with size limits, idle timeout and max lifetime; time-injected, and the caller owns the real resources.",
+  "domain": "concurrency-utils",
+  "use_when": "Use it to decide when to reuse, create or close pooled connections or handles; it performs no I/O itself.",
+  "keywords": ["pool", "connection pool", "resource pool", "idle timeout", "max lifetime", "reuse", "state machine"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {
