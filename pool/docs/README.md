@@ -1,4 +1,4 @@
-# tigr-pool documentation
+# tigr_pool documentation
 
 `pool` keeps the bookkeeping of a resource pool. It tracks which resources exist, which are idle and which are checked out. Resources (connections, buffers, sessions) are identified by integers that the pool hands out; creating, storing and closing them is your job.
 
@@ -9,7 +9,7 @@
 ## Install
 
 ```
-daomai install tigr-pool
+daomai install tigr_pool
 ```
 
 The import name is `pool`. The module has no dependencies.

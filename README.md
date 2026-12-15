@@ -1,11 +1,11 @@
-# tigr-pool
+# tigr_pool
 
 Resource and connection pool state machine for Tigr: size limits, idle timeout and max lifetime. The pool decides which resource id to reuse, create or close; your code owns the real resources. Nothing blocks, and time is passed in by the caller. Tested on Windows x64.
 
 ## Install
 
 ```
-daomai install tigr-pool
+daomai install tigr_pool
 ```
 
 ## Quick start

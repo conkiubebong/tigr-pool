@@ -1,5 +1,5 @@
 {
-  "name": "tigr-pool",
+  "name": "tigr_pool",
   "description": "Resource and connection pool state machine with idle timeout, max lifetime and size limits; time-injected, caller owns the resources.",
   "latest": "v0.1.0",
   "versions": {
